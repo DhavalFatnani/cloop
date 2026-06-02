@@ -31,6 +31,7 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import { toast } from "sonner";
+import { notifyMutationError } from "@/lib/offline/mutation-feedback";
 import { SortableTaskRow, TaskRow } from "@/components/tasks/task-row";
 import { SelectableTaskRow } from "@/components/tasks/selectable-task-row";
 import { TaskListToolbar } from "@/components/tasks/task-list";
@@ -669,7 +670,15 @@ export function ProjectSectionsView({ projectId }: ProjectSectionsViewProps) {
       });
       setDrafts((current) => ({ ...current, [sectionId]: "" }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to add task");
+      if (
+        notifyMutationError(
+          err,
+          "Failed to add task",
+          `Added "${title}" offline — will sync when you reconnect`,
+        )
+      ) {
+        setDrafts((current) => ({ ...current, [sectionId]: "" }));
+      }
     }
   }
 

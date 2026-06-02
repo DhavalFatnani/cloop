@@ -1,0 +1,52 @@
+---
+description: Cloop design system rules — tokens, motion, primitives, accessibility
+alwaysApply: true
+---
+
+# Cloop Design System
+
+Reference: `docs/design_system.md` · Living guide: `/design` (dev)
+
+## Tokens
+
+- Use semantic CSS variables only — never raw hex values in components.
+- Colors: `paper`, `surface`, `ink`, `accent`, priority/energy/semantic tokens via Tailwind (`bg-accent-subtle`, `text-priority-1`, etc.).
+- Radii: `rounded-sm/md/lg/xl/full` from theme tokens.
+- Shadows: `shadow-popover`, `shadow-sheet`, `shadow-drag` for floating surfaces only. Working surfaces use hairline borders.
+
+## Typography
+
+- Body/UI: Hanken Grotesk (`font-sans`, `text-body`).
+- Display/brand: Bricolage Grotesque (`font-display`, `text-display`, `text-h1`…).
+- Mono/shortcuts: Geist Mono (`font-mono`, `Kbd` component).
+- Use `tabular-nums` for dates, counts, durations.
+
+## Motion
+
+- Import presets from `/lib/motion.ts` — no ad-hoc durations or easings in components.
+- Animate **only** `transform` and `opacity`. Use Motion `layout` / `layoutId` for reorder.
+- Wrap exits in `AnimatePresence`. Respect `prefers-reduced-motion` via `MotionConfig`.
+- Signature interaction: `LoopCheckbox` for task completion.
+
+## Components
+
+- Use `/components/ui` primitives — never build bespoke equivalents.
+- Chips for labels, priority, dates, energy, filters.
+- Command palette via `CommandMenu`. Toasts via `sonner`.
+
+## UX standards
+
+- Keyboard-first: ⌘/Ctrl-K command palette, visible focus rings, `Kbd` hints in menus.
+- Optimistic mutations with motion feedback; failures → toast.
+- WCAG AA contrast in light and dark. ≥44px touch targets on mobile.
+- Atmosphere (`cloop-atmosphere`, `cloop-grain`) only on auth/marketing/empty states — not dense task surfaces.
+
+## Heavy effects gating
+
+Before WebGL, shaders, particles, or ambient audio, check the **gating triple**:
+
+1. `prefers-reduced-motion: reduce` → static fallback
+2. `prefers-reduced-data: reduce` → static fallback  
+3. Device capability (WebGL, memory/CPU) → static fallback
+
+Use helpers from `/lib/capability.ts`. Lazy-load heavy modules with `next/dynamic`.

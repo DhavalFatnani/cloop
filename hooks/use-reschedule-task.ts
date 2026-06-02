@@ -6,21 +6,19 @@ import {
   invalidateScheduledTaskQueries,
   getClientSchedulingParams,
 } from "@/lib/scheduling/client";
+import { offlineJsonMutate, throwIfNotOk } from "@/lib/api/offline-mutate";
+import { isOfflineQueuedError } from "@/lib/offline/mutation-queue";
 import type { RescheduleTaskInput } from "@/lib/validations/scheduling";
 import { projectTasksQueryKey } from "@/hooks/use-tasks";
 
 async function rescheduleTaskRequest(
   input: RescheduleTaskInput,
 ): Promise<TaskWithLabels> {
-  const response = await fetch("/api/tasks/reschedule", {
+  const response = await offlineJsonMutate("/api/tasks/reschedule", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
+    body: input,
   });
-  if (!response.ok) {
-    const data = (await response.json()) as { error?: string };
-    throw new Error(data.error ?? "Failed to reschedule task");
-  }
+  await throwIfNotOk(response, "Failed to reschedule task");
   const data = (await response.json()) as { task: TaskWithLabels };
   return data.task;
 }
@@ -52,7 +50,8 @@ export function useRescheduleTask(
       }
       return { previous, key };
     },
-    onError: (_error, _input, context) => {
+    onError: (error, _input, context) => {
+      if (isOfflineQueuedError(error)) return;
       if (context?.previous && context.key) {
         queryClient.setQueryData(context.key, context.previous);
       }

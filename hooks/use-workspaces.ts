@@ -7,6 +7,8 @@ import {
 } from "@tanstack/react-query";
 import { useEffect } from "react";
 import type { Workspace } from "@/lib/db";
+import { offlineJsonMutate, throwIfNotOk } from "@/lib/api/offline-mutate";
+import { isOfflineQueuedError } from "@/lib/offline/mutation-queue";
 import { useUiStore } from "@/lib/stores/ui";
 
 export const workspacesQueryKey = ["workspaces"] as const;
@@ -21,15 +23,11 @@ async function fetchWorkspaces(): Promise<Workspace[]> {
 }
 
 async function createWorkspaceRequest(name: string): Promise<Workspace> {
-  const response = await fetch("/api/workspaces", {
+  const response = await offlineJsonMutate("/api/workspaces", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name }),
+    body: { name },
   });
-  if (!response.ok) {
-    const data = (await response.json()) as { error?: string };
-    throw new Error(data.error ?? "Failed to create workspace");
-  }
+  await throwIfNotOk(response, "Failed to create workspace");
   const data = (await response.json()) as { workspace: Workspace };
   return data.workspace;
 }
@@ -38,27 +36,20 @@ async function updateWorkspaceRequest(
   workspaceId: string,
   name: string,
 ): Promise<Workspace> {
-  const response = await fetch(`/api/workspaces/${workspaceId}`, {
+  const response = await offlineJsonMutate(`/api/workspaces/${workspaceId}`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name }),
+    body: { name },
   });
-  if (!response.ok) {
-    const data = (await response.json()) as { error?: string };
-    throw new Error(data.error ?? "Failed to update workspace");
-  }
+  await throwIfNotOk(response, "Failed to update workspace");
   const data = (await response.json()) as { workspace: Workspace };
   return data.workspace;
 }
 
 async function deleteWorkspaceRequest(workspaceId: string): Promise<void> {
-  const response = await fetch(`/api/workspaces/${workspaceId}`, {
+  const response = await offlineJsonMutate(`/api/workspaces/${workspaceId}`, {
     method: "DELETE",
   });
-  if (!response.ok) {
-    const data = (await response.json()) as { error?: string };
-    throw new Error(data.error ?? "Failed to delete workspace");
-  }
+  await throwIfNotOk(response, "Failed to delete workspace");
 }
 
 export function useWorkspaces() {
@@ -92,10 +83,42 @@ export function useWorkspaces() {
 
   const createMutation = useMutation({
     mutationFn: createWorkspaceRequest,
-    onSuccess: (workspace) => {
+    onMutate: async (name) => {
+      await queryClient.cancelQueries({ queryKey: workspacesQueryKey });
+      const previous = queryClient.getQueryData<Workspace[]>(workspacesQueryKey);
+      const optimistic: Workspace = {
+        id: `optimistic-${crypto.randomUUID()}`,
+        ownerId: "",
+        name,
+        icon: null,
+        color: null,
+        isDefault: false,
+        position: previous?.length ?? 0,
+        settings: {},
+        createdAt: new Date(),
+      };
       queryClient.setQueryData<Workspace[]>(workspacesQueryKey, (current) =>
-        current ? [...current, workspace] : [workspace],
+        current ? [...current, optimistic] : [optimistic],
       );
+      setActiveWorkspaceId(optimistic.id);
+      return { previous, optimisticId: optimistic.id };
+    },
+    onError: (error, _name, context) => {
+      if (isOfflineQueuedError(error)) return;
+      if (context?.previous) {
+        queryClient.setQueryData(workspacesQueryKey, context.previous);
+      }
+    },
+    onSuccess: (workspace, _name, context) => {
+      queryClient.setQueryData<Workspace[]>(workspacesQueryKey, (current) => {
+        if (!current) return [workspace];
+        if (context?.optimisticId) {
+          return current.map((item) =>
+            item.id === context.optimisticId ? workspace : item,
+          );
+        }
+        return [...current, workspace];
+      });
       setActiveWorkspaceId(workspace.id);
     },
   });
@@ -103,6 +126,23 @@ export function useWorkspaces() {
   const updateMutation = useMutation({
     mutationFn: ({ id, name }: { id: string; name: string }) =>
       updateWorkspaceRequest(id, name),
+    onMutate: async ({ id, name }) => {
+      await queryClient.cancelQueries({ queryKey: workspacesQueryKey });
+      const previous = queryClient.getQueryData<Workspace[]>(workspacesQueryKey);
+      if (previous) {
+        queryClient.setQueryData<Workspace[]>(
+          workspacesQueryKey,
+          previous.map((item) => (item.id === id ? { ...item, name } : item)),
+        );
+      }
+      return { previous };
+    },
+    onError: (error, _vars, context) => {
+      if (isOfflineQueuedError(error)) return;
+      if (context?.previous) {
+        queryClient.setQueryData(workspacesQueryKey, context.previous);
+      }
+    },
     onSuccess: (workspace) => {
       queryClient.setQueryData<Workspace[]>(workspacesQueryKey, (current) =>
         current?.map((item) =>
@@ -114,6 +154,23 @@ export function useWorkspaces() {
 
   const deleteMutation = useMutation({
     mutationFn: deleteWorkspaceRequest,
+    onMutate: async (workspaceId) => {
+      await queryClient.cancelQueries({ queryKey: workspacesQueryKey });
+      const previous = queryClient.getQueryData<Workspace[]>(workspacesQueryKey);
+      if (previous) {
+        queryClient.setQueryData(
+          workspacesQueryKey,
+          previous.filter((item) => item.id !== workspaceId),
+        );
+      }
+      return { previous, workspaceId };
+    },
+    onError: (error, _id, context) => {
+      if (isOfflineQueuedError(error)) return;
+      if (context?.previous) {
+        queryClient.setQueryData(workspacesQueryKey, context.previous);
+      }
+    },
     onSuccess: (_data, workspaceId) => {
       queryClient.setQueryData<Workspace[]>(workspacesQueryKey, (current) => {
         const next = current?.filter((item) => item.id !== workspaceId) ?? [];
@@ -133,6 +190,8 @@ export function useWorkspaces() {
     activeWorkspaceId,
     setActiveWorkspaceId,
     isLoading: query.isLoading,
+    isFetching: query.isFetching,
+    isReady: query.data !== undefined,
     isError: query.isError,
     error: query.error,
     createWorkspace: createMutation.mutateAsync,

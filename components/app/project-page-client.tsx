@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { notFound } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import { ArchiveRestoreIcon } from "lucide-react";
 import { toast } from "sonner";
 import { ProjectBoardView } from "@/components/app/project-board-view";
@@ -12,8 +13,9 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useProjects } from "@/hooks/use-projects";
+import { projectsQueryKey, useProjects } from "@/hooks/use-projects";
 import { useWorkspaces } from "@/hooks/use-workspaces";
+import { isOptimisticId } from "@/lib/offline/mutation-queue";
 import type { ProjectDefaultView } from "@/lib/validations/project";
 
 type ProjectPageClientProps = {
@@ -27,21 +29,31 @@ const VIEW_OPTIONS: { value: ProjectDefaultView; label: string }[] = [
 ];
 
 export function ProjectPageClient({ projectId }: ProjectPageClientProps) {
-  const { activeWorkspace, isLoading: workspaceLoading } = useWorkspaces();
+  const queryClient = useQueryClient();
+  const { activeWorkspace, activeWorkspaceId, isLoading: workspaceLoading } =
+    useWorkspaces();
   const { projects, isLoading: projectsLoading, updateProject } = useProjects();
   const [viewOverrides, setViewOverrides] = useState<
     Record<string, ProjectDefaultView>
   >({});
 
-  const project = useMemo(
-    () => projects.find((item) => item.id === projectId),
-    [projects, projectId],
-  );
+  const project = useMemo(() => {
+    const fromHook = projects.find((item) => item.id === projectId);
+    if (fromHook) return fromHook;
+    const cached = queryClient.getQueryData<typeof projects>(
+      projectsQueryKey(activeWorkspaceId),
+    );
+    return cached?.find((item) => item.id === projectId);
+  }, [projects, projectId, queryClient, activeWorkspaceId]);
 
   const view =
     viewOverrides[projectId] ?? project?.defaultView ?? ("list" as const);
 
-  if (workspaceLoading || projectsLoading) {
+  const isOfflineOptimistic = isOptimisticId(projectId);
+  const waitingForKnownProject =
+    !project && !isOfflineOptimistic && (workspaceLoading || projectsLoading);
+
+  if (waitingForKnownProject) {
     return (
       <div className="mx-auto w-full max-w-3xl space-y-6">
         <Skeleton className="h-10 w-64" />
@@ -83,6 +95,14 @@ export function ProjectPageClient({ projectId }: ProjectPageClientProps) {
         isWideView ? "mx-auto w-full max-w-7xl" : "mx-auto w-full max-w-3xl"
       }
     >
+      {isOfflineOptimistic && (
+        <div
+          className="mb-4 rounded-xl border border-warning/30 bg-warning/10 px-4 py-2.5 text-small text-ink"
+          role="status"
+        >
+          This project is saved locally and will sync when you reconnect.
+        </div>
+      )}
       {project.isArchived && (
         <div className="mb-6 flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/50 px-4 py-3">
           <p className="text-small text-ink-muted">

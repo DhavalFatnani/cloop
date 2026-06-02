@@ -34,6 +34,7 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import { toast } from "sonner";
+import { isOptimisticId } from "@/lib/offline/mutation-queue";
 import { ProjectFormDialog } from "@/components/app/project-form-dialog";
 import { ProjectIcon } from "@/components/app/project-icon";
 import {
@@ -755,6 +756,11 @@ export const ProjectTree = forwardRef<ProjectTreeHandle>(
               color: values.color,
               parentProjectId: dialog.parentProjectId ?? null,
             });
+            if (isOptimisticId(project.id)) {
+              toast.message(
+                `Created "${values.name}" offline — will sync when you reconnect`,
+              );
+            }
             router.push(`/projects/${project.id}`);
           },
         };

@@ -8,10 +8,8 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
-import {
-  applyCreatedTaskToCache,
-  createTaskRequest,
-} from "@/hooks/use-tasks";
+import { createTaskWithOfflineSupport } from "@/lib/tasks/create-offline-aware";
+import { notifyMutationError } from "@/lib/offline/mutation-feedback";
 import { useProfileSettings } from "@/hooks/use-profile-settings";
 import { useWorkspaces } from "@/hooks/use-workspaces";
 import { duration, ease, fadeInUp } from "@/lib/motion";
@@ -125,7 +123,9 @@ export function FirstRunOverlay() {
 
   const finish = useCallback(() => {
     markComplete();
-    void patchSettings({ onboardingComplete: true });
+    void patchSettings({ onboardingComplete: true }).catch(() => {
+      // Offline-queued saves are applied locally; sync runs on reconnect.
+    });
   }, [markComplete, patchSettings]);
 
   const skip = useCallback(() => {
@@ -143,18 +143,19 @@ export function FirstRunOverlay() {
     if (!activeWorkspaceId || !title.trim()) return;
     setIsSaving(true);
     try {
-      const task = await createTaskRequest({
+      const { queued } = await createTaskWithOfflineSupport(queryClient, {
         workspaceId: activeWorkspaceId,
         title: title.trim(),
         projectId: null,
       });
-      applyCreatedTaskToCache(queryClient, task);
-      toast.success("Your first loop is open");
+      if (queued) {
+        toast.message("Saved offline — will sync when you reconnect.");
+      } else {
+        toast.success("Your first loop is open");
+      }
       finish();
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Failed to create task",
-      );
+      notifyMutationError(error, "Failed to create task");
     } finally {
       setIsSaving(false);
     }

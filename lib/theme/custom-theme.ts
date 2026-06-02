@@ -46,6 +46,6 @@ export function importThemeJson(raw: string): CustomTheme {
 
 export const DEFAULT_CUSTOM_THEME: CustomTheme = {
   accentHue: 175,
-  neutralHue: 250,
+  neutralHue: 85,
   texture: "none",
 };

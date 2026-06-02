@@ -1,42 +1,52 @@
 "use client";
 
-import { useEffect } from "react";
+import { useLayoutEffect } from "react";
 import { useTheme } from "next-themes";
 import { useProfileSettings } from "@/hooks/use-profile-settings";
+import { clearCustomTheme } from "@/lib/theme/custom-theme";
 import {
-  applyCustomTheme,
-  clearCustomTheme,
-  DEFAULT_CUSTOM_THEME,
-} from "@/lib/theme/custom-theme";
-import type { AccentTheme } from "@/lib/validations/profile-settings";
+  appearanceMatchesDocument,
+  applyThemePreferencesToDocument,
+  persistThemePreferences,
+  snapshotThemePreferences,
+} from "@/lib/theme/theme-preferences";
 
 export function AccentThemeProvider({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const { settings } = useProfileSettings();
+  const { settings, isReady, isFetching, hasCachedSettings } = useProfileSettings();
   const { setTheme } = useTheme();
 
-  useEffect(() => {
-    const accent: AccentTheme = settings.accent ?? "jade";
-    document.documentElement.dataset.accent = accent;
-  }, [settings.accent]);
+  useLayoutEffect(() => {
+    if (!isReady) return;
 
-  useEffect(() => {
     const custom = settings.customTheme;
-    if (!custom || Object.keys(custom).length === 0) {
-      clearCustomTheme();
-      return;
-    }
-    applyCustomTheme({ ...DEFAULT_CUSTOM_THEME, ...custom });
-  }, [settings.customTheme]);
+    const hasCustom =
+      !!custom && Object.keys(custom).some((key) => custom[key as keyof typeof custom] !== undefined);
 
-  useEffect(() => {
-    if (settings.appearance) {
+    applyThemePreferencesToDocument(snapshotThemePreferences(settings));
+
+    if (!hasCustom) {
+      clearCustomTheme();
+    }
+
+    if (
+      settings.appearance &&
+      !appearanceMatchesDocument(settings.appearance)
+    ) {
       setTheme(settings.appearance);
     }
-  }, [settings.appearance, setTheme]);
+
+    persistThemePreferences(settings);
+    document.documentElement.dataset.themeReady = "true";
+  }, [settings, isReady, setTheme]);
+
+  useLayoutEffect(() => {
+    if (isReady || !isFetching || hasCachedSettings) return;
+    document.documentElement.dataset.themeReady = "false";
+  }, [isReady, isFetching, hasCachedSettings]);
 
   return children;
 }

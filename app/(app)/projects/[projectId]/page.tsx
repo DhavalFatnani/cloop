@@ -1,10 +1,11 @@
+"use client";
+
+import { useParams } from "next/navigation";
 import { ProjectPageClient } from "@/components/app/project-page-client";
 
-type ProjectPageProps = {
-  params: Promise<{ projectId: string }>;
-};
-
-export default async function ProjectPage({ params }: ProjectPageProps) {
-  const { projectId } = await params;
+export default function ProjectPage() {
+  const params = useParams<{ projectId: string }>();
+  const projectId = params.projectId;
+  if (!projectId) return null;
   return <ProjectPageClient projectId={projectId} />;
 }

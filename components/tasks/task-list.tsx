@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { PlusIcon, Trash2Icon } from "lucide-react";
-import { toast } from "sonner";
+import { notifyMutationError } from "@/lib/offline/mutation-feedback";
 import { VirtualizedTaskList } from "@/components/tasks/virtualized-task-list";
 import { SortableTaskRow, TaskRow } from "@/components/tasks/task-row";
 import { Button } from "@/components/ui/button";
@@ -50,7 +50,9 @@ export function TaskList({
       await onAddTask(draft.trim());
       setDraft("");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to add task");
+      if (notifyMutationError(error, "Failed to add task")) {
+        setDraft("");
+      }
     } finally {
       setIsAdding(false);
     }

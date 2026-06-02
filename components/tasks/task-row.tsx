@@ -24,6 +24,7 @@ import { useTaskDetailStore } from "@/stores/task-detail-store";
 import { recordRecentTask } from "@/lib/command/recent";
 import { addCalendarDays } from "@/lib/scheduling/dates";
 import { isTaskSnoozed, markTaskSnoozed } from "@/lib/tasks/snooze";
+import { isOptimisticId } from "@/lib/offline/mutation-queue";
 import type { TaskWithLabels } from "@/lib/task-types";
 import {
   formatDeadline,
@@ -241,6 +242,11 @@ function TaskRowComponent({
           </span>
         )}
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          {isOptimisticId(task.id) && (
+            <Chip size="sm" tone="warning" variant="soft">
+              Pending sync
+            </Chip>
+          )}
           {task.priority < 4 && (
             <PriorityChip priority={task.priority as 1 | 2 | 3 | 4} size="sm" />
           )}

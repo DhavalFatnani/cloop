@@ -1,0 +1,36 @@
+---
+description: Cloop project conventions — stack, architecture, and data model
+alwaysApply: true
+---
+
+# Cloop
+
+Personal AI-native task manager. MVP spec: `docs/Todo_app_mvp.md`.
+
+## Stack
+
+- Next.js App Router + TypeScript
+- Tailwind CSS + shadcn/ui
+- Neon (serverless Postgres) + Neon Auth
+- Drizzle ORM, Zod, TanStack Query, Zustand
+- Anthropic SDK (`@anthropic-ai/sdk`), MCP SDK (`@modelcontextprotocol/sdk`)
+
+## Architecture rules
+
+- **Database access** goes through `/lib/db` only.
+- **Task business logic** goes through `/lib/tasks` only. UI, in-app AI, and MCP all call `/lib/tasks` — no duplicated business logic elsewhere.
+- **AI calls** live in `/lib/ai`.
+- Strict TypeScript — no `any`.
+- Validate all external input with Zod.
+
+## Workspace scoping
+
+Every query in `/lib/tasks` filters by the authenticated user's workspaces. No row is reachable outside the user's workspaces. (Optional later: Postgres RLS via Neon Auth.)
+
+## Data model
+
+`docs/Todo_app_mvp.md` §5 is the source of truth for schema and field names.
+
+## Build phases
+
+Work through `docs/Todo_app_mvp.md` §7 top to bottom. Use a Neon branch per phase for isolated migrations.

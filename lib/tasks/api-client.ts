@@ -86,11 +86,13 @@ export async function fetchTask(taskId: string): Promise<TaskWithLabels> {
 
 export async function createTaskRequest(
   input: CreateTaskInput,
+  options?: { clientId?: string },
 ): Promise<TaskWithLabels> {
   const response = await fetchWithOfflineQueue("/api/tasks", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
+    clientId: options?.clientId,
   });
   if (!response.ok) await parseError(response, "Failed to create task");
   const data = (await response.json()) as { task: TaskWithLabels };

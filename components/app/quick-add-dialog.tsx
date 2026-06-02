@@ -29,10 +29,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useLabels } from "@/hooks/use-labels";
 import { useParseTask } from "@/hooks/use-parse-task";
 import { useProjects } from "@/hooks/use-projects";
-import {
-  applyCreatedTaskToCache,
-  createTaskRequest,
-} from "@/hooks/use-tasks";
+import { createTaskWithOfflineSupport } from "@/lib/tasks/create-offline-aware";
+import { isOfflineQueuedError } from "@/lib/offline/mutation-queue";
+import { notifyMutationError } from "@/lib/offline/mutation-feedback";
 import { useWorkspaces } from "@/hooks/use-workspaces";
 import { useQuickAddStore } from "@/stores/quick-add-store";
 import {
@@ -179,18 +178,33 @@ export function QuickAddDialog() {
     setIsSaving(true);
     try {
       const labelIds: string[] = [];
+      const resolvedLabels = [];
       for (const name of preview.labelNames) {
         const existing = labels.find(
           (label) => label.name.toLowerCase() === name.toLowerCase(),
         );
         if (existing) {
           labelIds.push(existing.id);
+          resolvedLabels.push(existing);
         } else {
-          const created = await createLabel({
-            workspaceId: activeWorkspaceId,
-            name,
-          });
-          labelIds.push(created.id);
+          try {
+            const created = await createLabel({
+              workspaceId: activeWorkspaceId,
+              name,
+            });
+            labelIds.push(created.id);
+            resolvedLabels.push(created);
+          } catch (error) {
+            if (!isOfflineQueuedError(error)) throw error;
+            const optimisticLabel = {
+              id: `optimistic-${crypto.randomUUID()}`,
+              workspaceId: activeWorkspaceId,
+              name,
+              color: "teal" as const,
+            };
+            labelIds.push(optimisticLabel.id);
+            resolvedLabels.push(optimisticLabel);
+          }
         }
       }
 
@@ -208,20 +222,33 @@ export function QuickAddDialog() {
         labelIds,
       };
 
-      const task = await createTaskRequest(body);
-      applyCreatedTaskToCache(queryClient, task);
+      const { task, queued } = await createTaskWithOfflineSupport(
+        queryClient,
+        body,
+        resolvedLabels,
+      );
 
       const destination = preview.projectName ?? "Inbox";
-      toast.success(`Added "${preview.title}" to ${destination}`);
+      if (queued) {
+        toast.message(
+          `Added "${preview.title}" offline — will sync to ${destination} when you're back online`,
+        );
+      } else {
+        toast.success(`Added "${preview.title}" to ${destination}`);
+      }
       setOpen(false);
 
-      if (task.projectId) {
-        router.push(`/projects/${task.projectId}`);
-      } else {
-        router.push("/inbox");
+      // Avoid route transitions while offline — they can trigger failed document
+      // loads before the client router takes over.
+      if (!queued) {
+        if (task.projectId) {
+          router.push(`/projects/${task.projectId}`);
+        } else {
+          router.push("/inbox");
+        }
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to create task");
+      notifyMutationError(error, "Failed to create task");
     } finally {
       setIsSaving(false);
     }

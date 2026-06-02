@@ -13,8 +13,11 @@ import {
   applyCompleteToTaskList,
   applyCreatedTaskToCache as applyCreatedTaskToCaches,
   applyReorderToTaskList,
+  appendTaskToAllListCaches,
+  patchTaskInAllListCaches,
   patchTaskInList,
   removeTaskFromList,
+  replaceOptimisticTaskInAllListCaches,
 } from "@/lib/tasks/cache";
 import {
   completeTaskRequest,
@@ -30,7 +33,9 @@ import {
 import { evaluateTaskCompletionCelebration } from "@/lib/celebrate";
 import { getCelebrationOptions } from "@/lib/celebrate/preferences";
 import { playSound } from "@/lib/sounds/sound-engine";
-import { isOfflineQueuedError } from "@/lib/offline/mutation-queue";
+import { isOfflineQueuedError, createOptimisticId } from "@/lib/offline/mutation-queue";
+import { shouldFetchOnlineResource } from "@/lib/offline/browser-network";
+import { buildOptimisticTask } from "@/lib/tasks/optimistic-task";
 import { useBulkTaskListMutations } from "@/hooks/use-bulk-task-list-mutations";
 import {
   registerCompleteInputUndo,
@@ -42,8 +47,18 @@ import {
 } from "@/lib/undo/register-task-undo";
 import type {
   CompleteTaskInput,
+  CreateTaskInput,
   UpdateTaskInput,
 } from "@/lib/validations/task";
+
+import {
+  inboxTasksQueryKey,
+  projectTasksQueryKey,
+  subtasksQueryKey,
+  taskQueryKey,
+} from "@/lib/tasks/query-keys";
+
+type CreateTaskVariables = CreateTaskInput & { clientId: string };
 
 function maybeCelebrateTaskCompletion(
   queryClient: QueryClient,
@@ -58,46 +73,19 @@ function maybeCelebrateTaskCompletion(
   evaluateTaskCompletionCelebration(queryClient, task, true, options);
 }
 
-export function inboxTasksQueryKey(
-  workspaceId: string | null,
-  includeCompleted: boolean,
-) {
-  return ["tasks", "inbox", workspaceId, includeCompleted] as const;
-}
-
-export function projectTasksQueryKey(
-  projectId: string | null,
-  includeCompleted: boolean,
-) {
-  return ["tasks", "project", projectId, includeCompleted] as const;
-}
-
-export function subtasksQueryKey(parentTaskId: string | null) {
-  return ["tasks", "subtasks", parentTaskId] as const;
-}
-
-export function taskQueryKey(taskId: string | null) {
-  return ["tasks", "detail", taskId] as const;
-}
-
-export { applyReorderToTaskList } from "@/lib/tasks/cache";
+export {
+  inboxTasksQueryKey,
+  projectTasksQueryKey,
+  subtasksQueryKey,
+  taskQueryKey,
+} from "@/lib/tasks/query-keys";
 
 function patchCachesForTask(
   queryClient: QueryClient,
   task: TaskWithLabels,
-  includeCompleted: boolean,
+  _includeCompleted: boolean,
 ) {
-  queryClient.setQueryData(
-    inboxTasksQueryKey(task.workspaceId, includeCompleted),
-    (current: TaskWithLabels[] | undefined) => patchTaskInList(current, task),
-  );
-  if (task.projectId) {
-    queryClient.setQueryData(
-      projectTasksQueryKey(task.projectId, includeCompleted),
-      (current: TaskWithLabels[] | undefined) => patchTaskInList(current, task),
-    );
-  }
-  queryClient.setQueryData(taskQueryKey(task.id), task);
+  patchTaskInAllListCaches(queryClient, task);
 }
 
 function invalidateRelated(
@@ -126,6 +114,8 @@ function invalidateRelated(
   queryClient.setQueryData(taskQueryKey(task.id), task);
 }
 
+export { applyReorderToTaskList } from "@/lib/tasks/cache";
+
 export function useInboxTasks(
   workspaceId: string | null,
   includeCompleted = false,
@@ -140,36 +130,17 @@ export function useInboxTasks(
   });
 
   const createMutation = useMutation({
-    mutationFn: createTaskRequest,
-    onMutate: async (input) => {
+    mutationFn: ({ clientId, ...input }: CreateTaskVariables) =>
+      createTaskRequest(input, { clientId }),
+    onMutate: async ({ clientId, ...input }) => {
       await queryClient.cancelQueries({ queryKey: listKey });
       const previous = queryClient.getQueryData<TaskWithLabels[]>(listKey);
-      const optimistic: TaskWithLabels = {
-        id: `optimistic-${crypto.randomUUID()}`,
-        workspaceId: input.workspaceId,
-        projectId: input.projectId ?? null,
-        sectionId: input.sectionId ?? null,
-        parentTaskId: input.parentTaskId ?? null,
-        title: input.title,
-        description: input.description ?? null,
-        dueDate: input.dueDate ? new Date(input.dueDate) : null,
-        dueHasTime: input.dueHasTime ?? false,
-        deadline: input.deadline ?? null,
-        priority: input.priority ?? 4,
-        estimatedMinutes: input.estimatedMinutes ?? null,
-        energy: input.energy ?? null,
-        recurrenceRule: input.recurrenceRule ?? null,
-        isCompleted: false,
-        completedAt: null,
-        position: (previous?.length ?? 0) + 1,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        labels: [],
-      };
-      queryClient.setQueryData(listKey, (current: TaskWithLabels[] | undefined) =>
-        appendOptimistic(current, optimistic),
-      );
-      return { previous, optimisticId: optimistic.id };
+      const optimistic = buildOptimisticTask(input, {
+        id: clientId,
+        position: previous?.length ?? 0,
+      });
+      appendTaskToAllListCaches(queryClient, optimistic);
+      return { previous, optimisticId: clientId };
     },
     onError: (error, _input, context) => {
       if (isOfflineQueuedError(error)) return;
@@ -178,15 +149,10 @@ export function useInboxTasks(
       }
     },
     onSuccess: (task, _input, context) => {
-      queryClient.setQueryData(listKey, (current: TaskWithLabels[] | undefined) =>
-        replaceOptimistic(current, context?.optimisticId, task),
-      );
-      applyCreatedTaskToCaches(
+      replaceOptimisticTaskInAllListCaches(
         queryClient,
+        context?.optimisticId,
         task,
-        inboxTasksQueryKey,
-        projectTasksQueryKey,
-        taskQueryKey,
       );
       registerCreateUndo(queryClient, task);
       invalidateRelated(queryClient, task, includeCompleted);
@@ -335,7 +301,11 @@ export function useInboxTasks(
   return {
     tasks: query.data ?? [],
     isLoading: query.isLoading,
-    createTask: createMutation.mutateAsync,
+    createTask: (input: CreateTaskInput) =>
+      createMutation.mutateAsync({
+        ...input,
+        clientId: createOptimisticId(),
+      }),
     updateTask: updateMutation.mutateAsync,
     completeTask: completeMutation.mutateAsync,
     deleteTask: deleteMutation.mutateAsync,
@@ -355,18 +325,38 @@ export function useProjectTasks(
     queryKey: listKey,
     queryFn: () =>
       fetchProjectTasks(workspaceId!, projectId!, includeCompleted),
-    enabled: !!workspaceId && !!projectId,
+    enabled:
+      !!workspaceId &&
+      !!projectId &&
+      shouldFetchOnlineResource(projectId),
+    initialData:
+      projectId && !shouldFetchOnlineResource(projectId) ? [] : undefined,
   });
 
   const createMutation = useMutation({
-    mutationFn: createTaskRequest,
-    onSuccess: (task) => {
-      applyCreatedTaskToCaches(
+    mutationFn: ({ clientId, ...input }: CreateTaskVariables) =>
+      createTaskRequest(input, { clientId }),
+    onMutate: async ({ clientId, ...input }) => {
+      await queryClient.cancelQueries({ queryKey: listKey });
+      const previous = queryClient.getQueryData<TaskWithLabels[]>(listKey);
+      const optimistic = buildOptimisticTask(input, {
+        id: clientId,
+        position: previous?.length ?? 0,
+      });
+      appendTaskToAllListCaches(queryClient, optimistic);
+      return { previous, optimisticId: clientId };
+    },
+    onError: (error, _input, context) => {
+      if (isOfflineQueuedError(error)) return;
+      if (context?.previous) {
+        queryClient.setQueryData(listKey, context.previous);
+      }
+    },
+    onSuccess: (task, _input, context) => {
+      replaceOptimisticTaskInAllListCaches(
         queryClient,
+        context?.optimisticId,
         task,
-        inboxTasksQueryKey,
-        projectTasksQueryKey,
-        taskQueryKey,
       );
       registerCreateUndo(queryClient, task);
       invalidateRelated(queryClient, task, includeCompleted);
@@ -493,7 +483,11 @@ export function useProjectTasks(
   return {
     tasks: query.data ?? [],
     isLoading: query.isLoading,
-    createTask: createMutation.mutateAsync,
+    createTask: (input: CreateTaskInput) =>
+      createMutation.mutateAsync({
+        ...input,
+        clientId: createOptimisticId(),
+      }),
     updateTask: updateMutation.mutateAsync,
     completeTask: completeMutation.mutateAsync,
     deleteTask: deleteMutation.mutateAsync,
@@ -518,10 +512,29 @@ export function useSubtasks(
   });
 
   const createMutation = useMutation({
-    mutationFn: createTaskRequest,
-    onSuccess: (task) => {
-      queryClient.setQueryData<TaskWithLabels[]>(listKey, (current) =>
-        current ? [...current, task] : [task],
+    mutationFn: ({ clientId, ...input }: CreateTaskVariables) =>
+      createTaskRequest(input, { clientId }),
+    onMutate: async ({ clientId, ...input }) => {
+      await queryClient.cancelQueries({ queryKey: listKey });
+      const previous = queryClient.getQueryData<TaskWithLabels[]>(listKey);
+      const optimistic = buildOptimisticTask(input, {
+        id: clientId,
+        position: previous?.length ?? 0,
+      });
+      appendTaskToAllListCaches(queryClient, optimistic);
+      return { previous, optimisticId: clientId };
+    },
+    onError: (error, _input, context) => {
+      if (isOfflineQueuedError(error)) return;
+      if (context?.previous) {
+        queryClient.setQueryData(listKey, context.previous);
+      }
+    },
+    onSuccess: (task, _input, context) => {
+      replaceOptimisticTaskInAllListCaches(
+        queryClient,
+        context?.optimisticId,
+        task,
       );
       registerCreateUndo(queryClient, task);
     },
@@ -596,7 +609,11 @@ export function useSubtasks(
   return {
     subtasks: query.data ?? [],
     isLoading: query.isLoading,
-    createSubtask: createMutation.mutateAsync,
+    createSubtask: (input: CreateTaskInput) =>
+      createMutation.mutateAsync({
+        ...input,
+        clientId: createOptimisticId(),
+      }),
     updateSubtask: updateMutation.mutateAsync,
     completeSubtask: completeMutation.mutateAsync,
     deleteSubtask: deleteMutation.mutateAsync,
@@ -665,24 +682,6 @@ export function useTask(taskId: string | null) {
     deleteTask: deleteMutation.mutateAsync,
     isUpdating: updateMutation.isPending,
   };
-}
-
-function appendOptimistic(
-  current: TaskWithLabels[] | undefined,
-  task: TaskWithLabels,
-) {
-  if (!current) return [task];
-  return [...current, task];
-}
-
-function replaceOptimistic(
-  current: TaskWithLabels[] | undefined,
-  optimisticId: string | undefined,
-  task: TaskWithLabels,
-) {
-  if (!current) return [task];
-  if (!optimisticId) return [...current, task];
-  return current.map((item) => (item.id === optimisticId ? task : item));
 }
 
 function pickUpdateUndo(

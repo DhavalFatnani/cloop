@@ -2,6 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Label } from "@/lib/db";
+import { offlineJsonMutate, throwIfNotOk } from "@/lib/api/offline-mutate";
+import { isOfflineQueuedError } from "@/lib/offline/mutation-queue";
 import type { CreateLabelInput } from "@/lib/validations/label";
 
 export function labelsQueryKey(workspaceId: string | null) {
@@ -18,35 +20,57 @@ async function fetchLabels(workspaceId: string): Promise<Label[]> {
 }
 
 async function createLabelRequest(input: CreateLabelInput): Promise<Label> {
-  const response = await fetch("/api/labels", {
+  const response = await offlineJsonMutate("/api/labels", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
+    body: input,
   });
-  if (!response.ok) {
-    const data = (await response.json()) as { error?: string };
-    throw new Error(data.error ?? "Failed to create label");
-  }
+  await throwIfNotOk(response, "Failed to create label");
   const data = (await response.json()) as { label: Label };
   return data.label;
 }
 
 export function useLabels(workspaceId: string | null) {
   const queryClient = useQueryClient();
+  const listKey = labelsQueryKey(workspaceId);
 
   const query = useQuery({
-    queryKey: labelsQueryKey(workspaceId),
+    queryKey: listKey,
     queryFn: () => fetchLabels(workspaceId!),
     enabled: !!workspaceId,
   });
 
   const createMutation = useMutation({
     mutationFn: createLabelRequest,
-    onSuccess: (label) => {
-      queryClient.setQueryData<Label[]>(
-        labelsQueryKey(workspaceId),
-        (current) => (current ? [...current, label] : [label]),
+    onMutate: async (input) => {
+      await queryClient.cancelQueries({ queryKey: listKey });
+      const previous = queryClient.getQueryData<Label[]>(listKey);
+      const optimistic: Label = {
+        id: `optimistic-${crypto.randomUUID()}`,
+        workspaceId: input.workspaceId,
+        name: input.name,
+        color: input.color ?? "teal",
+      };
+      queryClient.setQueryData<Label[]>(listKey, (current) =>
+        current ? [...current, optimistic] : [optimistic],
       );
+      return { previous, optimisticId: optimistic.id };
+    },
+    onError: (error, _input, context) => {
+      if (isOfflineQueuedError(error)) return;
+      if (context?.previous) {
+        queryClient.setQueryData(listKey, context.previous);
+      }
+    },
+    onSuccess: (label, _input, context) => {
+      queryClient.setQueryData<Label[]>(listKey, (current) => {
+        if (!current) return [label];
+        if (context?.optimisticId) {
+          return current.map((item) =>
+            item.id === context.optimisticId ? label : item,
+          );
+        }
+        return [...current, label];
+      });
     },
   });
 

@@ -2,6 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { SavedFilter } from "@/lib/db";
+import { offlineJsonMutate, throwIfNotOk } from "@/lib/api/offline-mutate";
+import { isOfflineQueuedError } from "@/lib/offline/mutation-queue";
 import type {
   CreateSavedFilterInput,
   UpdateSavedFilterInput,
@@ -23,15 +25,11 @@ async function fetchSavedFilters(workspaceId: string): Promise<SavedFilter[]> {
 async function createSavedFilterRequest(
   input: CreateSavedFilterInput,
 ): Promise<SavedFilter> {
-  const response = await fetch("/api/saved-filters", {
+  const response = await offlineJsonMutate("/api/saved-filters", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
+    body: input,
   });
-  if (!response.ok) {
-    const data = (await response.json()) as { error?: string };
-    throw new Error(data.error ?? "Failed to create saved filter");
-  }
+  await throwIfNotOk(response, "Failed to create saved filter");
   const data = (await response.json()) as { filter: SavedFilter };
   return data.filter;
 }
@@ -40,45 +38,66 @@ async function updateSavedFilterRequest(
   filterId: string,
   input: UpdateSavedFilterInput,
 ): Promise<SavedFilter> {
-  const response = await fetch(`/api/saved-filters/${filterId}`, {
+  const response = await offlineJsonMutate(`/api/saved-filters/${filterId}`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
+    body: input,
   });
-  if (!response.ok) {
-    const data = (await response.json()) as { error?: string };
-    throw new Error(data.error ?? "Failed to update saved filter");
-  }
+  await throwIfNotOk(response, "Failed to update saved filter");
   const data = (await response.json()) as { filter: SavedFilter };
   return data.filter;
 }
 
 async function deleteSavedFilterRequest(filterId: string): Promise<void> {
-  const response = await fetch(`/api/saved-filters/${filterId}`, {
+  const response = await offlineJsonMutate(`/api/saved-filters/${filterId}`, {
     method: "DELETE",
   });
-  if (!response.ok) {
-    const data = (await response.json()) as { error?: string };
-    throw new Error(data.error ?? "Failed to delete saved filter");
-  }
+  await throwIfNotOk(response, "Failed to delete saved filter");
 }
 
 export function useSavedFilters(workspaceId: string | null) {
   const queryClient = useQueryClient();
+  const listKey = savedFiltersQueryKey(workspaceId);
 
   const query = useQuery({
-    queryKey: savedFiltersQueryKey(workspaceId),
+    queryKey: listKey,
     queryFn: () => fetchSavedFilters(workspaceId!),
     enabled: !!workspaceId,
   });
 
   const createMutation = useMutation({
     mutationFn: createSavedFilterRequest,
-    onSuccess: (filter) => {
-      queryClient.setQueryData<SavedFilter[]>(
-        savedFiltersQueryKey(workspaceId),
-        (current) => (current ? [...current, filter] : [filter]),
+    onMutate: async (input) => {
+      await queryClient.cancelQueries({ queryKey: listKey });
+      const previous = queryClient.getQueryData<SavedFilter[]>(listKey);
+      const optimistic: SavedFilter = {
+        id: `optimistic-${crypto.randomUUID()}`,
+        workspaceId: input.workspaceId,
+        name: input.name,
+        query: input.query,
+        position: previous?.length ?? 0,
+        createdAt: new Date(),
+      };
+      queryClient.setQueryData<SavedFilter[]>(listKey, (current) =>
+        current ? [...current, optimistic] : [optimistic],
       );
+      return { previous, optimisticId: optimistic.id };
+    },
+    onError: (error, _input, context) => {
+      if (isOfflineQueuedError(error)) return;
+      if (context?.previous) {
+        queryClient.setQueryData(listKey, context.previous);
+      }
+    },
+    onSuccess: (filter, _input, context) => {
+      queryClient.setQueryData<SavedFilter[]>(listKey, (current) => {
+        if (!current) return [filter];
+        if (context?.optimisticId) {
+          return current.map((item) =>
+            item.id === context.optimisticId ? filter : item,
+          );
+        }
+        return [...current, filter];
+      });
     },
   });
 
@@ -90,9 +109,28 @@ export function useSavedFilters(workspaceId: string | null) {
       id: string;
       input: UpdateSavedFilterInput;
     }) => updateSavedFilterRequest(id, input),
+    onMutate: async ({ id, input }) => {
+      await queryClient.cancelQueries({ queryKey: listKey });
+      const previous = queryClient.getQueryData<SavedFilter[]>(listKey);
+      if (previous) {
+        queryClient.setQueryData<SavedFilter[]>(
+          listKey,
+          previous.map((item) =>
+            item.id === id ? { ...item, ...input, name: input.name ?? item.name } : item,
+          ),
+        );
+      }
+      return { previous };
+    },
+    onError: (error, _vars, context) => {
+      if (isOfflineQueuedError(error)) return;
+      if (context?.previous) {
+        queryClient.setQueryData(listKey, context.previous);
+      }
+    },
     onSuccess: (filter) => {
       queryClient.setQueryData<SavedFilter[]>(
-        savedFiltersQueryKey(workspaceId),
+        listKey,
         (current) =>
           current?.map((item) => (item.id === filter.id ? filter : item)),
       );
@@ -101,11 +139,22 @@ export function useSavedFilters(workspaceId: string | null) {
 
   const deleteMutation = useMutation({
     mutationFn: deleteSavedFilterRequest,
-    onSuccess: (_data, filterId) => {
-      queryClient.setQueryData<SavedFilter[]>(
-        savedFiltersQueryKey(workspaceId),
-        (current) => current?.filter((item) => item.id !== filterId) ?? [],
-      );
+    onMutate: async (filterId) => {
+      await queryClient.cancelQueries({ queryKey: listKey });
+      const previous = queryClient.getQueryData<SavedFilter[]>(listKey);
+      if (previous) {
+        queryClient.setQueryData(
+          listKey,
+          previous.filter((item) => item.id !== filterId),
+        );
+      }
+      return { previous };
+    },
+    onError: (error, _id, context) => {
+      if (isOfflineQueuedError(error)) return;
+      if (context?.previous) {
+        queryClient.setQueryData(listKey, context.previous);
+      }
     },
   });
 

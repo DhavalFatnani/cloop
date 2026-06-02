@@ -1,5 +1,6 @@
 "use client";
 
+import { AppBootstrapGate } from "@/components/app/app-bootstrap-gate";
 import dynamic from "next/dynamic";
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -157,7 +158,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
         <main id="main-content" className="flex flex-1 flex-col p-6">
-          {children}
+          <AppBootstrapGate>{children}</AppBootstrapGate>
         </main>
       </SidebarInset>
       <FirstRunOverlay />

@@ -246,6 +246,10 @@
   --accent-hover: oklch(0.84 0.13 var(--accent-hue));
 }
 
+html:not([data-theme-ready="true"]) body {
+  visibility: hidden;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

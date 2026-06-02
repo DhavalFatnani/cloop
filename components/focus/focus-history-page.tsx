@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion } from "motion/react";
 import {
   CheckCircle2Icon,
@@ -124,8 +124,23 @@ function SessionCard({ session }: { session: FocusSessionRecord }) {
 }
 
 export function FocusHistoryPage() {
-  const sessions = getFocusSessionHistory();
-  const stats = getFocusLifetimeStats();
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
+
+  const sessions = hydrated ? getFocusSessionHistory() : [];
+  const stats = hydrated
+    ? getFocusLifetimeStats()
+    : {
+        totalSessions: 0,
+        totalTasksPlanned: 0,
+        totalTasksCompleted: 0,
+        totalFocusMinutes: 0,
+        averageCompletionRate: 0,
+        recentSessions: [],
+      };
 
   const last7 = sessions.filter(
     (session) => session.startedAt >= Date.now() - 7 * 24 * 60 * 60 * 1000,

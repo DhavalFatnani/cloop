@@ -18,6 +18,7 @@ import {
 } from "@dnd-kit/sortable";
 import { PlusIcon } from "lucide-react";
 import { toast } from "sonner";
+import { notifyMutationError } from "@/lib/offline/mutation-feedback";
 import { SelectableTaskRow } from "@/components/tasks/selectable-task-row";
 import { VirtualizedTaskList } from "@/components/tasks/virtualized-task-list";
 import { TaskSelectionBar } from "@/components/tasks/task-selection-bar";
@@ -133,15 +134,24 @@ export function InboxView() {
 
   async function handleAdd() {
     if (!activeWorkspaceId || !draft.trim()) return;
+    const title = draft.trim();
     try {
       await createTask({
         workspaceId: activeWorkspaceId,
-        title: draft.trim(),
+        title,
         projectId: null,
       });
       setDraft("");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to add task");
+      if (
+        notifyMutationError(
+          error,
+          "Failed to add task",
+          `Added "${title}" offline — will sync when you reconnect`,
+        )
+      ) {
+        setDraft("");
+      }
     }
   }
 

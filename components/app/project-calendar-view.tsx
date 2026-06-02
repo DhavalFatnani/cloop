@@ -7,6 +7,7 @@ import {
   PlusIcon,
 } from "lucide-react";
 import { toast } from "sonner";
+import { notifyMutationError } from "@/lib/offline/mutation-feedback";
 import { ScheduledDayGroups } from "@/components/tasks/scheduled-day-groups";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -160,7 +161,7 @@ export function ProjectCalendarView({ projectId }: { projectId: string }) {
         dueHasTime: false,
       });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to add task");
+      notifyMutationError(err, "Failed to add task");
     }
   }
 

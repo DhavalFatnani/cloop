@@ -29,6 +29,8 @@ import {
   completeTaskRequest,
   updateTaskRequest,
 } from "@/hooks/use-tasks";
+import { offlineJsonMutate, throwIfNotOk } from "@/lib/api/offline-mutate";
+import { isOfflineQueuedError } from "@/lib/offline/mutation-queue";
 import { deleteTaskRequest } from "@/lib/tasks/api-client";
 
 async function fetchTodayTasks(
@@ -64,15 +66,11 @@ async function fetchUpcomingTasks(
 async function rescheduleTaskRequest(
   input: RescheduleTaskInput,
 ): Promise<TaskWithLabels> {
-  const response = await fetch("/api/tasks/reschedule", {
+  const response = await offlineJsonMutate("/api/tasks/reschedule", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
+    body: input,
   });
-  if (!response.ok) {
-    const data = (await response.json()) as { error?: string };
-    throw new Error(data.error ?? "Failed to reschedule task");
-  }
+  await throwIfNotOk(response, "Failed to reschedule task");
   const data = (await response.json()) as { task: TaskWithLabels };
   return data.task;
 }
@@ -165,7 +163,8 @@ function useScheduledTaskMutations(workspaceId: string | null) {
       }
       return { previous, existing };
     },
-    onError: (_error, _ids, context) => {
+    onError: (error, _ids, context) => {
+      if (isOfflineQueuedError(error)) return;
       if (context?.previous) {
         queryClient.setQueryData(todayKey, context.previous);
       }
@@ -206,7 +205,8 @@ function useScheduledTaskMutations(workspaceId: string | null) {
       }
       return { previous, existing };
     },
-    onError: (_error, _ids, context) => {
+    onError: (error, _ids, context) => {
+      if (isOfflineQueuedError(error)) return;
       if (context?.previous) {
         queryClient.setQueryData(todayKey, context.previous);
       }
