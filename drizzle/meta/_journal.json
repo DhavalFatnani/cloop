@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1780275392311,
+      "tag": "0000_loud_turbo",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1780275392312,
+      "tag": "0001_api_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1780369203751,
+      "tag": "0002_groovy_punisher",
+      "breakpoints": true
+    }
+  ]
+}
