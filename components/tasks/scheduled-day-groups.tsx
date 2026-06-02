@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -34,7 +34,7 @@ type DayGroup = {
   tasks: TaskWithLabels[];
 };
 
-function DayBucket({
+const DayBucket = memo(function DayBucket({
   group,
   taskIds,
   tasksById,
@@ -99,7 +99,7 @@ function DayBucket({
       </div>
     </section>
   );
-}
+});
 
 export function ScheduledDayGroups({
   groups,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -22,6 +22,7 @@ import {
 } from "@dnd-kit/sortable";
 import { PlusIcon } from "lucide-react";
 import { toast } from "sonner";
+import { notifyMutationError } from "@/lib/offline/mutation-feedback";
 import { SortableTaskRow, TaskRow } from "@/components/tasks/task-row";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -35,7 +36,7 @@ import { cn } from "@/lib/utils";
 
 const UNSECTIONED_CONTAINER_ID = "unsectioned";
 
-function BoardColumn({
+const BoardColumn = memo(function BoardColumn({
   columnId,
   title,
   taskIds,
@@ -51,8 +52,8 @@ function BoardColumn({
   taskIds: string[];
   tasksById: Map<string, TaskWithLabels>;
   draft: string;
-  onDraftChange: (value: string) => void;
-  onAddTask: () => void;
+  onDraftChange: (columnId: string, value: string) => void;
+  onAddTask: (columnId: string, title: string) => void;
   onComplete: (taskId: string, isCompleted: boolean) => void;
   onTitleChange: (taskId: string, title: string) => void;
 }) {
@@ -91,12 +92,12 @@ function BoardColumn({
           className="mt-1 flex gap-1"
           onSubmit={(event) => {
             event.preventDefault();
-            onAddTask();
+            onAddTask(columnId, draft);
           }}
         >
           <Input
             value={draft}
-            onChange={(event) => onDraftChange(event.target.value)}
+            onChange={(event) => onDraftChange(columnId, event.target.value)}
             placeholder="Add task…"
             className="h-8 text-small"
             autoComplete="off"
@@ -109,7 +110,7 @@ function BoardColumn({
       </div>
     </div>
   );
-}
+});
 
 export function ProjectBoardView({ projectId }: { projectId: string }) {
   const { activeWorkspaceId } = useWorkspaces();
@@ -290,23 +291,47 @@ export function ProjectBoardView({ projectId }: { projectId: string }) {
     );
   }
 
-  async function handleAddTask(sectionId: string | null) {
-    if (!activeWorkspaceId) return;
-    const key = sectionId ?? UNSECTIONED_CONTAINER_ID;
-    const title = drafts[key]?.trim();
-    if (!title) return;
-    try {
-      await createTask({
-        workspaceId: activeWorkspaceId,
-        projectId,
-        sectionId,
-        title,
-      });
-      setDrafts((current) => ({ ...current, [key]: "" }));
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to add task");
-    }
-  }
+  // Stable callbacks so memoized BoardColumns don't re-render on every drag-over
+  // tick or keystroke in a sibling column. The draft value is passed in (rather
+  // than read from state) to keep handleAddTask free of a `drafts` dependency.
+  const handleDraftChange = useCallback((columnId: string, value: string) => {
+    setDrafts((current) => ({ ...current, [columnId]: value }));
+  }, []);
+
+  const handleAddTask = useCallback(
+    async (columnId: string, rawTitle: string) => {
+      if (!activeWorkspaceId) return;
+      const title = rawTitle.trim();
+      if (!title) return;
+      const sectionId =
+        columnId === UNSECTIONED_CONTAINER_ID ? null : columnId;
+      try {
+        await createTask({
+          workspaceId: activeWorkspaceId,
+          projectId,
+          sectionId,
+          title,
+        });
+        setDrafts((current) => ({ ...current, [columnId]: "" }));
+      } catch (err) {
+        if (notifyMutationError(err, "Failed to add task")) {
+          setDrafts((current) => ({ ...current, [columnId]: "" }));
+        }
+      }
+    },
+    [activeWorkspaceId, projectId, createTask],
+  );
+
+  const handleComplete = useCallback(
+    (id: string, isCompleted: boolean) =>
+      completeTask({ id, input: { isCompleted } }),
+    [completeTask],
+  );
+
+  const handleTitleChange = useCallback(
+    (id: string, title: string) => updateTask({ id, input: { title } }),
+    [updateTask],
+  );
 
   if (sectionsLoading || tasksLoading) {
     return (
@@ -353,18 +378,10 @@ export function ProjectBoardView({ projectId }: { projectId: string }) {
             taskIds={taskContainers[column.id] ?? []}
             tasksById={tasksById}
             draft={drafts[column.id] ?? ""}
-            onDraftChange={(value) =>
-              setDrafts((current) => ({ ...current, [column.id]: value }))
-            }
-            onAddTask={() =>
-              void handleAddTask(
-                column.id === UNSECTIONED_CONTAINER_ID ? null : column.id,
-              )
-            }
-            onComplete={(id, isCompleted) =>
-              completeTask({ id, input: { isCompleted } })
-            }
-            onTitleChange={(id, title) => updateTask({ id, input: { title } })}
+            onDraftChange={handleDraftChange}
+            onAddTask={handleAddTask}
+            onComplete={handleComplete}
+            onTitleChange={handleTitleChange}
           />
         ))}
       </div>
