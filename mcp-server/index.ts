@@ -56,8 +56,9 @@ async function main() {
 
 Authenticated user workspace: "${workspace.name}" (${workspace.id}).
 Use switch_workspace to change workspace, list_workspaces to see all owned workspaces.
-Use list_today_overdue, list_tasks, and search_tasks before bulk mutations.
-delete_task requires confirmed=true only after explicit user confirmation.`,
+Use list_today_overdue, list_upcoming, list_tasks, and search_tasks before bulk mutations.
+Projects use sections (list_sections, create_section). Tasks can live in inbox, projects, or as subtasks (parentTaskId).
+Destructive tools require confirmed=true only after explicit user confirmation.`,
     },
   );
 
